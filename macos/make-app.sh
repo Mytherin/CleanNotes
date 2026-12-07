@@ -4,8 +4,20 @@
 #
 #   macos/make-app.sh
 #
-# The app is signed ad hoc only (no Apple Developer ID, so not notarized):
-# the first time, open it with right-click → Open.
+# Signing (see "Signing the Mac app" in README.md):
+#
+#   MACOS_SIGN_IDENTITY  the certificate to sign with (its SHA-1 or name),
+#                        e.g. a "Developer ID Application" one; without it
+#                        the app is signed ad hoc
+#   MACOS_KEYCHAIN       the keychain it's in (import-certificate.sh
+#                        sets both)
+#   APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER
+#                        an App Store Connect API key (the .p8 file's text,
+#                        its ID, the issuer ID): the disk image is then
+#                        notarized by Apple and the ticket stapled to it
+#
+# Signed ad hoc, the app isn't notarized: the first time, macOS asks to
+# allow it in System Settings → Privacy & Security.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -63,7 +75,47 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP"
+IDENTITY="${MACOS_SIGN_IDENTITY:--}"
+SIGN=(codesign --force --sign "$IDENTITY")
+KEY=""
+SEARCH_LIST=()
+cleanup() {
+    if [[ -n "$KEY" ]]; then rm -rf "$(dirname "$KEY")"; fi
+    if [[ ${#SEARCH_LIST[@]} -gt 0 ]]; then security list-keychains -d user -s "${SEARCH_LIST[@]}"; fi
+}
+trap cleanup EXIT
+if [[ -n "${MACOS_KEYCHAIN:-}" ]]; then
+    SIGN+=(--keychain "$MACOS_KEYCHAIN")
+    # codesign finds identities only in keychains on the search list: add
+    # this one for the build (import-certificate.sh already does on
+    # GitHub's runner), and put the list back after.
+    if ! security list-keychains -d user | grep -qF "$MACOS_KEYCHAIN"; then
+        while read -r k; do
+            SEARCH_LIST+=("$(eval echo "$k")")
+        done < <(security list-keychains -d user)
+        security list-keychains -d user -s "$MACOS_KEYCHAIN" "${SEARCH_LIST[@]}"
+    fi
+fi
+NOTARIZE=false
+if [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]]; then
+    if [[ "$IDENTITY" == "-" ]]; then
+        echo "Notarizing needs a Developer ID certificate (MACOS_SIGN_IDENTITY)" >&2
+        exit 1
+    fi
+    NOTARIZE=true
+fi
+if [[ "$IDENTITY" != "-" ]]; then
+    # A secure timestamp; notarization also needs the hardened runtime
+    # (the app needs none of its exceptions: no JIT, no plug-ins).
+    SIGN+=(--timestamp)
+fi
+if $NOTARIZE; then
+    "${SIGN[@]}" --options runtime "$APP"
+else
+    "${SIGN[@]}" "$APP"
+fi
+codesign --verify --strict --verbose=1 "$APP"
+codesign --display --requirements - "$APP" 2>/dev/null | sed -n 's/^designated => /Designated requirement: /p'
 
 # The disk image: the app, and Applications to drag it to.
 STAGE="$DIST/dmg"
@@ -73,4 +125,26 @@ cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -volname CleanNotes -srcfolder "$STAGE" -ov -format UDZO "$DIST/CleanNotes.dmg" >/dev/null
 rm -rf "$STAGE"
+if [[ "$IDENTITY" != "-" ]]; then
+    "${SIGN[@]}" "$DIST/CleanNotes.dmg"
+fi
+
+if $NOTARIZE; then
+    KEY="$(mktemp -d -t notary)/AuthKey_$APPLE_API_KEY_ID.p8"
+    printf '%s\n' "$APPLE_API_KEY" > "$KEY"
+    AUTH=(--key "$KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+    echo "Notarizing (this takes a few minutes)…"
+    RESULT=$(xcrun notarytool submit "$DIST/CleanNotes.dmg" "${AUTH[@]}" --wait --output-format json)
+    echo "$RESULT"
+    STATUS=$(plutil -extract status raw -o - - <<< "$RESULT")
+    if [[ "$STATUS" != "Accepted" ]]; then
+        ID=$(plutil -extract id raw -o - - <<< "$RESULT" || true)
+        [[ -n "$ID" ]] && xcrun notarytool log "$ID" "${AUTH[@]}" || true
+        echo "Notarization: $STATUS" >&2
+        exit 1
+    fi
+    # The ticket goes in the disk image, so Gatekeeper needn't ask Apple.
+    xcrun stapler staple "$DIST/CleanNotes.dmg"
+    spctl --assess --type open --context context:primary-signature --verbose "$DIST/CleanNotes.dmg"
+fi
 echo "Made $APP and $DIST/CleanNotes.dmg"

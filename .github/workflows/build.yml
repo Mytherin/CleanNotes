@@ -7,8 +7,9 @@
 #   Artifacts).
 # - A tag: they're also attached to a GitHub release.
 #
-# Nothing is signed with an Apple certificate: the Mac app is signed ad hoc
-# (open it with right-click → Open the first time), and the iPhone app is an
+# The Mac app is signed with a Developer ID and notarized when the
+# repository has the secrets for it (README.md, "Signing the Mac app"), else
+# signed ad hoc; the iPhone app is an
 # unsigned .ipa to install with a tool that signs it with your Apple ID
 # (Sideloadly, AltStore), plus a build for the iOS Simulator.
 name: Build
@@ -49,13 +50,30 @@ jobs:
   macos:
     name: macOS
     runs-on: macos-latest
+    env:
+      # Whether there's a certificate (a step's `if` can't see its own
+      # env, and the secret itself needn't be in every step's).
+      HAS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+      # Signed with the Developer ID certificate and notarized when the
+      # repository has the secrets (see "Signing the Mac app" in
+      # README.md); otherwise signed ad hoc.
+      - name: Import the signing certificate
+        if: env.HAS_CERTIFICATE == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: macos/import-certificate.sh
       - name: Build CleanNotes.app
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: macos/make-app.sh
       - uses: actions/upload-artifact@v4
         with:
