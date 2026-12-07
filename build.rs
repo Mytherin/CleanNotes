@@ -1,6 +1,7 @@
 //! Embeds the Windows resources in the executable: the app icon (what
 //! Explorer, shortcuts and the Start menu show) and version info (the name in
-//! Task Manager and the file's Properties).
+//! Task Manager and the file's Properties). On every platform, it also
+//! stamps the build with its release (`CLEANNOTES_VERSION`).
 //!
 //! Rather than depending on `rc.exe` / `windres` being installed, this writes
 //! the COFF object holding the `.rsrc` section directly and passes it to the
@@ -20,6 +21,7 @@ const RT_VERSION: u32 = 16;
 fn main() {
     println!("cargo:rerun-if-changed={ICON}");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rustc-env=CLEANNOTES_VERSION={}", release_version());
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -49,6 +51,27 @@ fn main() {
     let out = PathBuf::from(env::var("OUT_DIR").unwrap()).join("resources.o");
     std::fs::write(&out, coff_object(machine, &resources)).unwrap();
     println!("cargo:rustc-link-arg-bins={}", out.display());
+}
+
+/// The release this is a build of, for Check for Updates (`src/update.rs`):
+/// the tag a GitHub Actions run builds (`v0.3`), else the latest `v…` tag
+/// in the repository, else nothing. (Releases are numbered by their tags,
+/// not by the package version.)
+fn release_version() -> String {
+    println!("cargo:rerun-if-env-changed=GITHUB_REF_NAME");
+    println!("cargo:rerun-if-env-changed=GITHUB_REF_TYPE");
+    if env::var("GITHUB_REF_TYPE").as_deref() == Ok("tag") {
+        if let Ok(tag) = env::var("GITHUB_REF_NAME") {
+            return tag;
+        }
+    }
+    std::process::Command::new("git")
+        .args(["describe", "--tags", "--abbrev=0", "--match", "v*"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        .unwrap_or_default()
 }
 
 /// Splits an .ico file into the RT_GROUP_ICON directory (which refers to the

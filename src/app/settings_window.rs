@@ -206,6 +206,18 @@ impl App {
             }
             ui.label(RichText::new("A").size(19.0));
         });
+        // On macOS it's in the menu bar's CleanNotes menu.
+        if !cfg!(target_os = "macos") {
+            ui.separator();
+            let mut check = false;
+            form_row(ui, p, "Software update:", |ui| {
+                check = ui.button("Check for Updates…").clicked();
+            });
+            explain(ui, p, &format!("You have CleanNotes {}. Installing an update keeps your notes, accounts and settings.", crate::update::current_label()));
+            if check {
+                self.check_for_updates(ui.ctx());
+            }
+        }
     }
 
     fn locked_notes_tab(&mut self, ui: &mut Ui, p: &Palette) {

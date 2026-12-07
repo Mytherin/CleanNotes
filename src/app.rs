@@ -31,6 +31,7 @@ pub mod passwords;
 pub mod settings_window;
 mod sidebar;
 mod tabs;
+mod updates;
 
 /// Height of the toolbar row along the top of every pane.
 pub const TOOLBAR_H: f32 = 52.0;
@@ -112,6 +113,8 @@ pub struct App {
     pub tab_click: Option<(String, f64)>,
     /// CleanPassword's vault, when it's in an S3 account's bucket.
     pub pw: passwords::PasswordsUi,
+    /// Check for Updates… and its dialog.
+    pub updates: updates::UpdateUi,
 }
 
 impl App {
@@ -149,6 +152,8 @@ impl App {
         // CleanPassword's items, sealed with its vault key, between unlocks.
         app.pw.service.set_cache_dir(db::data_dir());
         app.restore_location();
+        #[cfg(target_os = "macos")]
+        crate::mac_menu::install(&cc.egui_ctx);
         Ok(app)
     }
 
@@ -173,6 +178,7 @@ impl App {
             rename: None,
             confirm: None,
             settings_ui: Default::default(),
+            updates: Default::default(),
             import: None,
             shown: Vec::new(),
             scroll_list: true,
@@ -1137,6 +1143,7 @@ impl App {
         self.settings_window(ctx, &p);
         self.dropped_files(ctx);
         self.import_sheet(ctx, &p);
+        self.update_dialog(ctx, &p);
         self.notices_bar(ctx, &p);
         self.lib.save(false);
         ctx.request_repaint_after(StdDuration::from_secs(10));

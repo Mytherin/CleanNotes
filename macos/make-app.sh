@@ -13,6 +13,8 @@ ROOT="$PWD"
 DIST="$ROOT/dist"
 APP="$DIST/CleanNotes.app"
 VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+# A release build (a tag pushed to GitHub) is numbered by its tag.
+if [[ "${GITHUB_REF_TYPE:-}" == tag ]]; then VERSION="${GITHUB_REF_NAME#v}"; fi
 
 export MACOSX_DEPLOYMENT_TARGET=11.0
 TARGETS=(aarch64-apple-darwin x86_64-apple-darwin)

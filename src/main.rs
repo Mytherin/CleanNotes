@@ -19,8 +19,11 @@ mod editor;
 mod enex;
 mod fonts;
 mod icons;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod menu;
 mod theme;
+mod update;
 
 // The shared core (also the iPhone app's): notes, documents, storage, sync.
 use cleannotes_core::{db, doc, lock, markdown, model, settings, sync};
@@ -34,5 +37,9 @@ fn main() -> eframe::Result {
             .with_icon(app_icon::icon_data(256)),
         ..Default::default()
     };
-    eframe::run_native("CleanNotes", options, Box::new(|cc| Ok(app::App::start(cc))))
+    update::clean_up();
+    let result = eframe::run_native("CleanNotes", options, Box::new(|cc| Ok(app::App::start(cc))));
+    // An update installed: it starts now that this copy has quit and saved.
+    update::relaunch();
+    result
 }
