@@ -110,10 +110,16 @@ final class PasswordsStore: ObservableObject {
     /// the kept master password. Returns false (and does nothing) when it's
     /// off.
     @discardableResult
-    func unlockWithFaceID() -> Bool {
+    /// `failed` runs (on the main thread) when Face ID gives no password:
+    /// cancelled, not recognized, or Enter Password chosen.
+    func unlockWithFaceID(failed: @escaping () -> Void = {}) -> Bool {
         guard VaultFaceID.kept.ready, core.status().busy == nil else { return false }
         VaultFaceID.kept.password(reason: "Unlock CleanPassword.") { [weak self] kept in
-            guard let self, let kept, !self.core.status().unlocked else { return }
+            guard let kept else {
+                failed()
+                return
+            }
+            guard let self, !self.core.status().unlocked else { return }
             self.unlock(password: kept, typed: false)
         }
         return true

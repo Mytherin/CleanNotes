@@ -91,11 +91,17 @@ struct VaultUnlockView: View {
     @FocusState private var focused: Bool
     /// Face ID was asked for once since this screen showed.
     @State private var triedFaceID = false
+    /// The master password field shows even though Face ID is on: Face ID
+    /// failed or was cancelled, or Enter Password was tapped.
+    @State private var typing = false
 
     var body: some View {
         let _ = passwords.revision
         let status = passwords.core.status()
         let unlocking = status.busy == .unlocking
+        // With Face ID on, no password field until it's wanted (as Apple
+        // Notes); an error (say a master password changed elsewhere) shows it.
+        let showField = typing || !VaultFaceID.kept.ready || status.error != nil
         if !status.found {
             ContentUnavailableView("No Vault", systemImage: "key", description: Text("No S3 account's bucket holds a CleanPassword vault any more."))
         } else {
@@ -110,14 +116,16 @@ struct VaultUnlockView: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                SecureField("Master Password", text: $password)
-                    .textContentType(.password)
-                    .submitLabel(.go)
-                    .padding(12)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
-                    .focused($focused)
-                    .disabled(unlocking)
-                    .onSubmit { unlock() }
+                if showField {
+                    SecureField("Master Password", text: $password)
+                        .textContentType(.password)
+                        .submitLabel(.go)
+                        .padding(12)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                        .focused($focused)
+                        .disabled(unlocking)
+                        .onSubmit { unlock() }
+                }
                 if unlocking {
                     ProgressView("Unlocking…")
                         .padding(.top, 6)
@@ -128,13 +136,15 @@ struct VaultUnlockView: View {
                             .foregroundStyle(.red)
                             .multilineTextAlignment(.center)
                     }
-                    // A plain yellow text button, as View Note on a locked note.
-                    Button("Unlock") { unlock() }
-                        .font(.body.weight(.semibold))
-                        .buttonStyle(.borderless)
-                        .tint(Color.notesAccent)
-                        .disabled(password.isEmpty)
-                        .padding(.top, 6)
+                    if showField {
+                        // A plain yellow text button, as View Note on a locked note.
+                        Button("Unlock") { unlock() }
+                            .font(.body.weight(.semibold))
+                            .buttonStyle(.borderless)
+                            .tint(Color.notesAccent)
+                            .disabled(password.isEmpty)
+                            .padding(.top, 6)
+                    }
                     if VaultFaceID.kept.ready {
                         Button {
                             faceID()
@@ -143,6 +153,12 @@ struct VaultUnlockView: View {
                         }
                         .buttonStyle(.borderless)
                         .tint(Color.notesAccent)
+                        .padding(.top, showField ? 0 : 6)
+                        if !showField {
+                            Button("Enter Password") { showPasswordField() }
+                                .buttonStyle(.borderless)
+                                .tint(Color.notesAccent)
+                        }
                     }
                 }
                 Spacer()
@@ -158,7 +174,7 @@ struct VaultUnlockView: View {
                 if !triedFaceID && VaultFaceID.kept.ready && !unlocking {
                     triedFaceID = true
                     faceID()
-                } else {
+                } else if showField {
                     focused = true
                 }
             }
@@ -173,9 +189,16 @@ struct VaultUnlockView: View {
 
     private func faceID() {
         focused = false
-        if !passwords.unlockWithFaceID() {
-            focused = true
+        if !passwords.unlockWithFaceID(failed: showPasswordField) {
+            showPasswordField()
         }
+    }
+
+    /// Face ID didn't unlock (or isn't wanted now): the master password.
+    private func showPasswordField() {
+        typing = true
+        // Once the field is in the view.
+        DispatchQueue.main.async { focused = true }
     }
 }
 
