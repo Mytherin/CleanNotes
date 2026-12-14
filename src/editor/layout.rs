@@ -161,9 +161,8 @@ pub fn job(b: &Block, body: f32, p: &Palette, wrap: f32, marks: &Marks, strong: 
         let mono = mono_block || s.code;
         let bold = s.bold || heading;
         let link = s.link.is_some() || autos.iter().any(|(r, _)| r.contains(&i));
-        let color = if link {
-            theme::BLUE
-        } else if in_any(&tags, i) {
+        // Links and tags both in Notes' yellow, as Apple Notes paints them.
+        let color = if link || in_any(&tags, i) {
             p.accent
         } else {
             p.text

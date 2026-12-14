@@ -4,10 +4,10 @@ use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId}
 
 use crate::fonts::{self, Face};
 
-/// Notes' yellow: folder icons, checked checkboxes, the caret, tags.
+/// Notes' yellow: folder icons, checked checkboxes, the caret, tags, links.
 pub const ACCENT_LIGHT: Color32 = Color32::from_rgb(0xE3, 0xA4, 0x00);
 pub const ACCENT_DARK: Color32 = Color32::from_rgb(0xF5, 0xC2, 0x1B);
-/// Links in notes, and buttons in dialogs.
+/// Buttons in dialogs.
 pub const BLUE: Color32 = Color32::from_rgb(0x00, 0x7A, 0xFF);
 pub const RED: Color32 = Color32::from_rgb(0xFF, 0x3B, 0x30);
 
@@ -219,7 +219,7 @@ pub fn apply_style(ctx: &egui::Context) {
         };
         s.visuals.selection.bg_fill = p.text_selection;
         s.visuals.selection.stroke.color = p.text;
-        s.visuals.hyperlink_color = BLUE;
+        s.visuals.hyperlink_color = p.accent;
         s.visuals.text_cursor.stroke.color = p.accent;
         for w in [
             &mut s.visuals.widgets.inactive,
