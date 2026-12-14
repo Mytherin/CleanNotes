@@ -1,5 +1,6 @@
 //! Attaching pictures and other files to the open note: "Attach Image…"
-//! and "Attach File…" (file dialogs), files dropped on the window, and
+//! and "Attach File…" (file dialogs), files and pictures dropped on the
+//! window (on macOS, where they are dropped, from any app), and
 //! pasting a picture or files.
 //!
 //! Each one is saved in the attachments folder (see
@@ -10,6 +11,8 @@
 //! changed.
 
 use std::path::{Path, PathBuf};
+
+use eframe::egui;
 
 use super::App;
 use crate::editor::images;
@@ -103,6 +106,32 @@ impl App {
                 self.attach_other_files(vec![(label, data)]);
             }
         }
+    }
+
+    /// Something dropped at `pt` goes there in the open note.
+    pub(super) fn drop_at(&mut self, pt: egui::Pos2) {
+        if self.markdown_mode || !self.can_attach() {
+            return;
+        }
+        if let Some(e) = &mut self.editor {
+            e.drop_at(pt);
+        }
+    }
+
+    /// Where something dragged over the window would go in the open note:
+    /// a caret there, while it's dragged.
+    pub(super) fn drop_marker(&self, ctx: &egui::Context, p: &crate::theme::Palette) {
+        #[cfg(target_os = "macos")]
+        if let Some(at) = crate::mac_drop::hover() {
+            if self.markdown_mode || !self.can_attach() {
+                return;
+            }
+            let Some(r) = self.editor.as_ref().and_then(|e| e.drop_marker(at / ctx.zoom_factor())) else { return };
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop marker")));
+            painter.rect_filled(egui::Rect::from_center_size(r.center(), egui::vec2(2.0, r.height().max(14.0))), 1.0, p.accent);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (ctx, p);
     }
 
     /// "Attach Image…": picks pictures with the system's dialog.
@@ -211,6 +240,24 @@ impl App {
         if cb.set().file_list(&paths).is_err() && !pictured {
             self.push_notice("The picture can't be copied.".into());
         }
+    }
+
+    /// A picture dragged out of the note (shown at `rect`): dragged as a
+    /// file, to drop in the Finder, a mail, … (a copy, as for copying it).
+    pub fn drag_image_out(&mut self, ctx: &egui::Context, reference: &str, rect: egui::Rect) {
+        #[cfg(target_os = "macos")]
+        match self.lib.open_attachment(reference, "Picture") {
+            Ok(path) => {
+                let zoom = ctx.zoom_factor();
+                let frame = egui::Rect::from_min_max(rect.min * zoom, rect.max * zoom);
+                if !crate::mac_drop::start_drag(&path, frame) {
+                    self.push_notice("The picture can't be dragged.".into());
+                }
+            }
+            Err(e) => self.push_notice(format!("The picture can't be dragged: {e:#}.")),
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (ctx, reference, rect);
     }
 
     /// Paste with a picture (or files) on the clipboard and no text (text

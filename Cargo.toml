@@ -54,3 +54,9 @@ cleanbucket = { path = "bucket" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 muda = { version = "0.22.2", default-features = false }
+# Pictures dragged in from other apps (see src/mac_drop.rs).
+objc2 = "0.6"
+block2 = "0.6"
+raw-window-handle = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSOperation", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "NSBitmapImageRep", "NSDragging", "NSFilePromiseReceiver", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSView", "NSWindow", "NSGraphics", "NSApplication", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSGraphicsContext", "NSImage"] }

@@ -175,6 +175,9 @@ impl App {
             if !out.copy_images.is_empty() {
                 self.copy_images(&out.copy_images);
             }
+            if let Some((reference, rect)) = out.drag_image {
+                self.drag_image_out(ui.ctx(), &reference, rect);
+            }
         }
         self.link_sheet(ui.ctx(), p);
         self.rename_sheet(ui.ctx(), p);

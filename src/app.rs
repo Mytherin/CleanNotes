@@ -154,6 +154,8 @@ impl App {
         app.restore_location();
         #[cfg(target_os = "macos")]
         crate::mac_menu::install(&cc.egui_ctx);
+        #[cfg(target_os = "macos")]
+        crate::mac_drop::install(cc);
         Ok(app)
     }
 
@@ -1142,6 +1144,7 @@ impl App {
         self.lock_sheets(ctx, &p);
         self.settings_window(ctx, &p);
         self.dropped_files(ctx);
+        self.drop_marker(ctx, &p);
         self.import_sheet(ctx, &p);
         self.update_dialog(ctx, &p);
         self.notices_bar(ctx, &p);

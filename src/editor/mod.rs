@@ -68,6 +68,9 @@ pub struct Output {
     /// Pictures (and nothing else) were copied: their references, for the
     /// app to put on the system clipboard as pictures and files.
     pub copy_images: Vec<String>,
+    /// A picture dragged out of the note (its reference, and where it's
+    /// shown, in screen coordinates): the app starts the drag.
+    pub drag_image: Option<(String, Rect)>,
 }
 
 /// What can be done with an attached file, by the app.
@@ -156,11 +159,23 @@ pub struct Editor {
     drag_unit: Option<(Pos, Pos, u32)>,
     /// Typing hides the pointer until the mouse moves, as on macOS.
     pointer_hidden: bool,
+    /// The part of the note on screen, last shown.
+    shown: Rect,
+    /// A picture the button went down on (where, its reference, where it
+    /// is): moved far enough while held, it's dragged out of the note.
+    image_press: Option<(Pos2, String, Rect)>,
     /// A tab note's web page (title, address, picture), shown as a card
     /// above the text: the editor holds only what's written about it (so
     /// `text` is kept empty here), and puts the two back together.
     pub tab: Option<TabNote>,
 }
+
+/// Pictures can be dragged out of the note, to the Finder or another app
+/// (the app starts the drag: see [`Output::drag_image`]).
+const DRAG_OUT: bool = cfg!(target_os = "macos");
+
+/// How far the pointer goes, held down on a picture, before it's dragged.
+const DRAG_START: f32 = 4.0;
 
 /// Clicks closer together than this make a double- or triple-click (macOS's
 /// default).
@@ -233,7 +248,7 @@ impl Editor {
     }
 
     fn wrap(ed: Editing) -> Editor {
-        Editor { ed, goal_x: None, laid: Vec::new(), link_sheet: None, last_activity: 0.0, dragging: false, focus_requested: false, pdf_scroll: Default::default(), pdf_thumbs: Default::default(), file_menu: None, image_menu: None, rename_sheet: None, kill: String::new(), kill_at: None, scroll_request: None, last_press: None, drag_unit: None, pointer_hidden: false, tab: None }
+        Editor { ed, goal_x: None, laid: Vec::new(), link_sheet: None, last_activity: 0.0, dragging: false, focus_requested: false, pdf_scroll: Default::default(), pdf_thumbs: Default::default(), file_menu: None, image_menu: None, rename_sheet: None, kill: String::new(), kill_at: None, scroll_request: None, last_press: None, drag_unit: None, pointer_hidden: false, shown: Rect::NOTHING, image_press: None, tab: None }
     }
 
     pub fn id(&self) -> egui::Id {
@@ -277,6 +292,38 @@ impl Editor {
         }
         let r = l.galley.pos_from_ccursor(CCursor::new(p.offset));
         Some(r.translate(l.origin.to_vec2()))
+    }
+
+    /// Something dropped at `pt` (screen coordinates) goes there: the caret
+    /// is put there, if it's on the note. Whether it was.
+    pub fn drop_at(&mut self, pt: Pos2) -> bool {
+        if !self.shown.contains(pt) {
+            return false;
+        }
+        let p = self.drop_pos(pt);
+        self.set_caret(p, false);
+        true
+    }
+
+    /// Where something dragged over `pt` would go, as a caret: none if
+    /// `pt` isn't on the note.
+    pub fn drop_marker(&self, pt: Pos2) -> Option<Rect> {
+        if !self.shown.contains(pt) {
+            return None;
+        }
+        self.caret_rect(self.drop_pos(pt))
+    }
+
+    /// Where something dropped at `pt` goes: between paragraphs (or
+    /// pictures), not inside a word: at the start of the paragraph under
+    /// it if dropped at its very start, else at its end.
+    fn drop_pos(&self, pt: Pos2) -> Pos {
+        let p = self.pos_at(pt);
+        let Some(l) = self.laid.get(p.block) else { return p };
+        if !l.images.is_empty() || p.offset == 0 {
+            return p;
+        }
+        Pos::new(p.block, self.doc.blocks[p.block].len())
     }
 
     /// In a paragraph of pictures: the offset nearest a point (before or
@@ -910,6 +957,7 @@ impl Editor {
         // ---- Layout ----
         let body = opts.text_size;
         let full = ui.available_rect_before_wrap();
+        self.shown = ui.clip_rect();
         let pad_x = 22.0_f32.max((full.width() - 900.0) / 2.0).min(full.width() / 6.0);
         let left = full.left() + pad_x;
         let width = (full.width() - 2.0 * pad_x).max(80.0);
@@ -1242,8 +1290,19 @@ impl Editor {
                     }
                     self.dragging = true;
                     self.goal_x = None;
+                    self.image_press = if DRAG_OUT { self.image_at(pt).map(|img| (pt, img.name.clone(), img.rect)) } else { None };
                 }
                 self.last_activity = now;
+            }
+            // Held on a picture and moved: it's dragged out (the note's
+            // selection stays as it is).
+            if let Some((at, name, rect)) = self.image_press.clone() {
+                if ui.input(|i| i.pointer.primary_down()) && pt.distance(at) > DRAG_START {
+                    self.image_press = None;
+                    self.dragging = false;
+                    self.drag_unit = None;
+                    out.drag_image = Some((name, rect));
+                }
             }
             if self.dragging && ui.input(|i| i.pointer.primary_down()) && resp.dragged() {
                 let p = self.pos_at(pt);
@@ -1271,6 +1330,7 @@ impl Editor {
         if !ui.input(|i| i.pointer.primary_down()) {
             self.dragging = false;
             self.drag_unit = None;
+            self.image_press = None;
         }
         if resp.double_clicked() {
             if let Some(pt) = pointer {
@@ -1747,6 +1807,76 @@ mod tests {
             });
         }
         assert_eq!((e.doc.blocks[1].kind, e.doc.blocks[1].text.as_str()), (Kind::Bulleted, ""));
+    }
+
+    #[test]
+    fn pictures_are_dragged_out_and_drops_go_between_paragraphs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (cleannotes_core::attachments::name_for(b"one", "png"), cleannotes_core::attachments::name_for(b"two", "jpg"));
+        let md = format!("day\n![](attachments/{a})![](attachments/{b})\nafter words\n");
+        let mut e = Editor::new("n", &md);
+        let cache = (images::ImageCache::new(dir.path().to_owned()), pdfs::PdfCache::new(dir.path().to_owned()));
+        let opts = Options { text_size: 15.0, sort_checked: false, read_only: false, highlight: "", images: &cache.0, pdfs: &cache.1, can_attach: true };
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let frame = |e: &mut Editor, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 1400.0))), events, ..Default::default() };
+            let mut out = Output::default();
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let p = crate::theme::Palette::get(ctx);
+                    out = e.show(ui, &p, &opts, "");
+                });
+            });
+            out
+        };
+        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut e, vec![]);
+
+        // Held on the second picture and moved: it's dragged out; the note
+        // is as it was.
+        let rect = e.laid[1].images[1].rect;
+        let at = rect.center();
+        assert!(frame(&mut e, vec![egui::Event::PointerMoved(at), button(at, true)]).drag_image.is_none());
+        let nudge = at + Vec2::new(1.0, 1.0);
+        assert!(frame(&mut e, vec![egui::Event::PointerMoved(nudge)]).drag_image.is_none(), "not yet: a click may wobble");
+        let away = at + Vec2::new(30.0, 40.0);
+        let out = frame(&mut e, vec![egui::Event::PointerMoved(away)]);
+        assert_eq!(out.drag_image.as_ref().map(|(r, _)| r.as_str()), DRAG_OUT.then_some(b.as_str()));
+        if DRAG_OUT {
+            assert_eq!(out.drag_image.unwrap().1, rect);
+            // Only once, and the selection isn't dragged along.
+            let sel = e.sel;
+            assert!(frame(&mut e, vec![egui::Event::PointerMoved(away + Vec2::new(5.0, 5.0))]).drag_image.is_none());
+            assert_eq!(e.sel, sel);
+        }
+        frame(&mut e, vec![button(away, false)]);
+        assert_eq!(e.markdown(), md);
+        // Dragged on text, it still selects.
+        let text = e.laid[2].rect.left_center() + Vec2::new(2.0, 0.0);
+        frame(&mut e, vec![egui::Event::PointerMoved(text), button(text, true)]);
+        let out = frame(&mut e, vec![egui::Event::PointerMoved(text + Vec2::new(40.0, 0.0))]);
+        frame(&mut e, vec![button(text + Vec2::new(40.0, 0.0), false)]);
+        assert!(out.drag_image.is_none());
+        assert!(!e.sel.is_empty());
+
+        // Dropped on a word: after its paragraph, not in the word.
+        let mid_word = e.laid[2].rect.left_center() + Vec2::new(20.0, 0.0);
+        assert!(e.drop_at(mid_word));
+        assert_eq!(e.sel, Selection::caret(Pos::new(2, "after words".len())));
+        // At a paragraph's very start: before it.
+        let start = Pos2::new(e.laid[2].rect.left() - 5.0, e.laid[2].rect.center().y);
+        assert!(e.drop_at(start));
+        assert_eq!(e.sel, Selection::caret(Pos::new(2, 0)));
+        // Between the pictures: there.
+        let between = Pos2::new(rect.left() + 1.0, rect.center().y);
+        assert!(e.drop_at(between));
+        assert_eq!(e.sel, Selection::caret(Pos::new(1, 1)));
+        // Off the note: the caret stays.
+        assert!(!e.drop_at(Pos2::new(-50.0, 10.0)));
+        assert_eq!(e.sel, Selection::caret(Pos::new(1, 1)));
+        assert!(e.drop_marker(Pos2::new(-50.0, 10.0)).is_none());
+        assert!(e.drop_marker(mid_word).is_some());
     }
 
     #[test]

@@ -20,6 +20,8 @@ mod enex;
 mod fonts;
 mod icons;
 #[cfg(target_os = "macos")]
+mod mac_drop;
+#[cfg(target_os = "macos")]
 mod mac_menu;
 mod menu;
 mod theme;

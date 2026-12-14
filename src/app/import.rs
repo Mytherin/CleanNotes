@@ -227,9 +227,30 @@ impl App {
     }
 
     /// `.enex` files (and folders) dropped on the window open the Import
-    /// sheet; other files (pictures, PDFs, …) are attached to the open note.
+    /// sheet; other files (pictures, PDFs, …) are attached to the open note,
+    /// and so are pictures dragged in from other apps (on macOS: see
+    /// [`crate::mac_drop`]), where they're dropped.
     pub(super) fn dropped_files(&mut self, ctx: &egui::Context) {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        self.take_dropped(dropped);
+        #[cfg(target_os = "macos")]
+        for d in crate::mac_drop::take() {
+            if let Some(at) = d.at {
+                self.drop_at(at / ctx.zoom_factor());
+            }
+            match d.what {
+                crate::mac_drop::Dropped::Files(paths) => {
+                    self.take_dropped(paths.clone());
+                    // (The Import sheet reads `.enex` files later.)
+                    paths.iter().filter(|p| !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("enex"))).for_each(|p| crate::mac_drop::done_with(p));
+                }
+                crate::mac_drop::Dropped::Picture(data) => self.attach_images(vec![("The picture".into(), data)]),
+            }
+        }
+    }
+
+    /// Dropped files and folders: `.enex` ones imported, the rest attached.
+    fn take_dropped(&mut self, dropped: Vec<PathBuf>) {
         let is_enex = |p: &PathBuf| p.is_dir() || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("enex"));
         let (enex, rest): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(is_enex);
         let files: Vec<PathBuf> = rest.into_iter().filter(|p| p.is_file()).collect();
